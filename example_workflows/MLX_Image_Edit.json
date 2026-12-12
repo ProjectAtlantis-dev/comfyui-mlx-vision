@@ -1,0 +1,176 @@
+{
+  "id": "b6d9f1a0-7b21-4c9a-9e01-2a2b3c4d5e02",
+  "revision": 0,
+  "last_node_id": 6,
+  "last_link_id": 4,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "pos": [60, 100],
+      "size": [320, 320],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [1]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": null
+        }
+      ],
+      "title": "Primary Image (image_1)",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "example.png",
+        "image"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "MLXImageEdit",
+      "pos": [440, 80],
+      "size": [480, 560],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image_1",
+          "type": "IMAGE",
+          "link": 1
+        },
+        {
+          "name": "image_2",
+          "type": "IMAGE",
+          "shape": 7,
+          "link": null
+        },
+        {
+          "name": "image_3",
+          "type": "IMAGE",
+          "shape": 7,
+          "link": null
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "shape": 7,
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [2]
+        },
+        {
+          "name": "alpha_mask",
+          "type": "MASK",
+          "links": [3]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MLXImageEdit"
+      },
+      "widgets_values": [
+        "Qwen-Image 2.1 Turbo Edit (MLX, 8 steps, RGBA)",
+        "8-bit (recommended)",
+        "Relight the scene with warm sunset golden-hour lighting from the left, preserve the subject's face, pose, and exact details",
+        "",
+        0,
+        0,
+        1024,
+        0,
+        0.0,
+        42,
+        "fixed",
+        true
+      ]
+    },
+    {
+      "id": 3,
+      "type": "SaveImage",
+      "pos": [980, 80],
+      "size": [380, 360],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 2
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "MLX_Edit"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "MaskPreview",
+      "pos": [980, 470],
+      "size": [380, 220],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 3
+        }
+      ],
+      "outputs": [],
+      "title": "Alpha Mask (for RGBA cutouts)",
+      "properties": {
+        "Node name for S&R": "MaskPreview"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 5,
+      "type": "MarkdownNote",
+      "pos": [60, 450],
+      "size": [320, 260],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "MLX Image Edit Guide",
+      "properties": {},
+      "widgets_values": [
+        "### Qwen-Image 2.1 Turbo Edit & FLUX.2 Klein Edit\n- **Single-image edits:** Relight, change outfits, restyle, remove objects, fix text.\n- **Multi-reference compositing:** Connect optional `image_2` / `image_3` and prompt *\"Put the jacket from image 2 on the person in image 1\"*.\n- **RGBA cutouts:** Qwen-Image 2.1 Edit outputs true RGBA + `alpha_mask` when asked to isolate/remove background.\n- Leave `width`/`height = 0` to preserve input aspect ratio cleanly."
+      ]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "IMAGE"],
+    [2, 2, 0, 3, 0, "IMAGE"],
+    [3, 2, 1, 4, 0, "MASK"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.8,
+      "offset": [40, 40]
+    }
+  },
+  "version": 0.4
+}

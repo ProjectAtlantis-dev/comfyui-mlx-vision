@@ -1,0 +1,16 @@
+[project]
+name = "comfyui-mlx-vision"
+description = "Native Apple Silicon MLX visual studio for ComfyUI: text-to-image, multi-reference editing/relighting/RGBA (Qwen-Image 2.1 Turbo, Z-Image Turbo, FLUX.2/3 Klein), and 1-step SeedVR2 upscaling via mflux."
+version = "0.1.0"
+license = { file = "LICENSE" }
+dependencies = ["mflux>=0.24.0", "piexif"]
+
+[project.urls]
+Repository = "https://github.com/ProjectAtlantis-dev/comfyui-mlx-vision"
+"Bug Tracker" = "https://github.com/ProjectAtlantis-dev/comfyui-mlx-vision/issues"
+
+[tool.comfy]
+PublisherId = "projectatlantis"
+DisplayName = "ComfyUI MLX Vision Studio"
+Icon = ""
+includes = []

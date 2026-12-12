@@ -1,0 +1,92 @@
+{
+  "id": "b6d9f1a0-7b21-4c9a-9e01-2a2b3c4d5e01",
+  "revision": 0,
+  "last_node_id": 3,
+  "last_link_id": 1,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "MLXImageGenerate",
+      "pos": [100, 100],
+      "size": [480, 480],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [1]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MLXImageGenerate"
+      },
+      "widgets_values": [
+        "Qwen-Image 2.1 Turbo (MLX, 8 steps)",
+        "8-bit (recommended)",
+        "Cinematic wide shot of a futuristic glass studio overlooking misty alpine mountains at golden hour, warm interior lighting, photorealistic, sharp focus",
+        "",
+        1024,
+        1024,
+        0,
+        0.0,
+        42,
+        "fixed",
+        true
+      ]
+    },
+    {
+      "id": 2,
+      "type": "SaveImage",
+      "pos": [640, 100],
+      "size": [380, 380],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 1
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "MLX_Image"
+      ]
+    },
+    {
+      "id": 3,
+      "type": "MarkdownNote",
+      "pos": [640, 510],
+      "size": [380, 230],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "MLX Image Generate Best-Practice Guide",
+      "properties": {},
+      "widgets_values": [
+        "### Model Guide (Native Apple Metal via `mflux`)\n- **Qwen-Image 2.1 Turbo (8 steps):** Best overall photorealism & text rendering. Keep `width`/`height >= 1024` (multiples of 32), `steps = 0` (auto 8), `8-bit` recommended.\n- **Z-Image Turbo (9 steps):** Ultra-fast photorealistic T2I, `steps = 0` (auto 9).\n- **FLUX.2 Klein 4B (4 steps):** Instant 4-step prototyping (`steps = 0` = auto 4).\n- Keep `unload_after = true` so Metal RAM is freed before video/audio nodes."
+      ]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "IMAGE"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.85,
+      "offset": [40, 40]
+    }
+  },
+  "version": 0.4
+}

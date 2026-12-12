@@ -1,0 +1,42 @@
+# ComfyUI-MLX-Vision
+
+Unified Apple Silicon (Metal / MLX) visual studio node pack for ComfyUI — powered by [`mflux`](https://github.com/filipstrand/mflux) with a shared MLX cache manager so switching between generation, editing, and upscaling frees unified Metal RAM automatically.
+
+## Nodes (`image/mlx`)
+
+### 1. `MLX Image Generate` (`MLXImageGenerate`)
+- **Qwen-Image 2.1 Turbo (MLX, 8 steps)** (`Qwen/Qwen-Image-2.1-Turbo`) — crisp text rendering & photorealism (`>= 1024px`, multiple of 32).
+- **Z-Image Turbo (MLX, 9 steps)** (`Tongyi-MAI/Z-Image-Turbo`) — ultra-fast 9-step photorealistic T2I.
+- **FLUX.2 Klein 4B (MLX, 4 steps)** (`black-forest-labs/FLUX.2-klein-4B`) — blazing-fast 4-step T2I.
+- **FLUX.2 Klein 9B / FLUX.3 Klein** — also selectable when logged into HuggingFace with license accepted.
+
+### 2. `MLX Image Edit` (`MLXImageEdit`)
+- **Qwen-Image 2.1 Turbo Edit (MLX, 8 steps, RGBA)** — instruction-based editing, multi-reference compositing (up to 3 images), relighting, optional mask inpainting, prefix KV caching, and native **RGBA** output (`image` + `alpha_mask`).
+- **FLUX.2 Klein 4B / 9B Edit & FLUX.3 Klein Edit** — fast reference-conditioned edits.
+
+### 3. `MLX Upscale (SeedVR2 3B / 7B)` (`MLXSeedVR2Upscale`)
+- Native Apple Metal **SeedVR2** 1-step diffusion super-resolution and restoration (`numz/SeedVR2_comfyUI`).
+- Supports `scale_factor` (`2x`, `3x`, `4x`) or `target_short_side` (`1080`, `1440`, `2160`), plus `softness` (`0.3–0.5` recommended for natural portraits without over-sharpened skin).
+
+## Best-Practice Settings by Model
+
+| Model | Best For | Steps (`0` = auto) | Guidance (`0` = auto) | Quantize | Notes |
+| --- | --- | --- | --- | --- | --- |
+| **Qwen-Image 2.1 Turbo** | T2I, text rendering, multi-ref edits, relighting, RGBA cutouts | `8` | `1.0` | `8-bit` | Use `>= 1024px` (multiple of 32). |
+| **Z-Image Turbo** | Ultra-fast photorealistic T2I | `9` | `0.0` (none) | `8-bit` or `none` | Fast 9-step schedule, Apache 2.0. |
+| **FLUX.2 Klein 4B** | Instant 4-step T2I & fast edits | `4` | `1.0` | `8-bit` or `none` | Smallest & fastest 4-step model. |
+| **SeedVR2 3B / 7B** | 1-step diffusion upscaling & restoration | `1` (built-in) | — | `none (fp16)` | Use `softness = 0.3–0.5` on portraits; `0.0` for max sharpness. |
+
+## Installation
+
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/ProjectAtlantis-dev/comfyui-mlx-vision.git
+pip install --no-deps mflux piexif
+```
+
+Example workflows are included in `example_workflows/`.
+
+## Credits
+
+- [`filipstrand/mflux`](https://github.com/filipstrand/mflux) — MLX image generation, editing, and upscaling backend
