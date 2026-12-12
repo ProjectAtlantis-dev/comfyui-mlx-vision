@@ -18,6 +18,11 @@ Unified Apple Silicon (Metal / MLX) visual studio node pack for ComfyUI — powe
 - Native Apple Metal **SeedVR2** 1-step diffusion super-resolution and restoration (`numz/SeedVR2_comfyUI`).
 - Supports `scale_factor` (`2x`, `3x`, `4x`) or `target_short_side` (`1080`, `1440`, `2160`), plus `softness` (`0.3–0.5` recommended for natural portraits without over-sharpened skin).
 
+### 4. `Color Grade, 3D LUT & Film Grain` (`MLXColorGradeLUT`)
+- Commercial finishing node for both still images and full video frame batches.
+- Includes 6 built-in film look presets (`Commercial Clean Punch`, `Teal & Orange Cinema`, `Warm Golden Hour`, `Cool Luxury Tech`, `Kodak 2383 Warm Film`, `Matte Editorial Desat`) plus trilinear **Adobe `.cube` 3D LUT** support (place `.cube` files in `models/luts/`).
+- Full grading controls: exposure (EV), contrast, saturation, color temperature, tint, shadow lift, highlight gain, vignette, and deterministic midtone-weighted per-frame film grain.
+
 ## Best-Practice Settings by Model
 
 | Model | Best For | Steps (`0` = auto) | Guidance (`0` = auto) | Quantize | Notes |

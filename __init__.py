@@ -1,14 +1,17 @@
-"""ComfyUI-MLX-Vision: Native Apple Silicon MLX image generation, multi-reference editing, and SeedVR2 upscaling via mflux."""
+"""ComfyUI-MLX-Vision: Native Apple Silicon MLX image generation, multi-reference editing, SeedVR2 upscaling, and commercial color grading / 3D LUT finishing."""
 
 from __future__ import annotations
 
 import gc
 import os
 import tempfile
+from pathlib import Path
 from typing import Any
 
+import folder_paths
 import numpy as np
 import torch
+import torch.nn.functional as F
 from comfy_api.latest import ComfyExtension, IO
 from PIL import Image
 from typing_extensions import override
@@ -590,10 +593,214 @@ class MLXSeedVR2Upscale(IO.ComfyNode):
         return IO.NodeOutput(torch.stack(outputs, dim=0))
 
 
+_FILM_LOOK_PRESETS: dict[str, dict[str, float]] = {
+    "None (Manual Only)": {},
+    "Commercial Clean Punch": {"contrast": 1.12, "saturation": 1.08, "highlights_gain": 1.04, "shadows_lift": -0.015},
+    "Teal & Orange Cinema": {"contrast": 1.16, "saturation": 1.06, "temperature": 0.14, "shadows_lift": -0.02, "split_teal_orange": 0.22},
+    "Warm Golden Hour": {"exposure_ev": 0.08, "contrast": 1.08, "saturation": 1.10, "temperature": 0.24, "tint": 0.05},
+    "Cool Luxury Tech": {"contrast": 1.15, "saturation": 0.90, "temperature": -0.18, "shadows_lift": -0.025, "highlights_gain": 1.05},
+    "Kodak 2383 Warm Film": {"contrast": 1.18, "saturation": 1.04, "temperature": 0.10, "shadows_lift": 0.015, "split_teal_orange": 0.15, "film_grain": 0.025},
+    "Matte Editorial Desat": {"contrast": 0.94, "saturation": 0.80, "shadows_lift": 0.045, "highlights_gain": 0.94},
+}
+
+
+def _list_cube_luts() -> list[str]:
+    luts_dir = Path(os.path.abspath(folder_paths.models_dir)) / "luts"
+    names = ["none"]
+    if luts_dir.is_dir():
+        for p in sorted(luts_dir.rglob("*.cube")):
+            names.append(str(p.relative_to(luts_dir)))
+    return names
+
+
+def _load_cube_lut(lut_name: str) -> tuple[torch.Tensor, list[float], list[float]]:
+    luts_root = Path(os.path.abspath(folder_paths.models_dir)) / "luts"
+    lut_path = Path(os.path.abspath(luts_root / lut_name))
+    if not lut_path.is_relative_to(luts_root) or not lut_path.is_file():
+        raise FileNotFoundError(f"LUT file not found under {luts_root}: {lut_name}")
+
+    size = 0
+    domain_min = [0.0, 0.0, 0.0]
+    domain_max = [1.0, 1.0, 1.0]
+    rows: list[list[float]] = []
+
+    with open(lut_path, "r", encoding="utf-8", errors="ignore") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            upper = line.upper()
+            if upper.startswith("TITLE"):
+                continue
+            if upper.startswith("LUT_3D_SIZE"):
+                size = int(line.split()[1])
+                continue
+            if upper.startswith("DOMAIN_MIN"):
+                domain_min = [float(x) for x in line.split()[1:4]]
+                continue
+            if upper.startswith("DOMAIN_MAX"):
+                domain_max = [float(x) for x in line.split()[1:4]]
+                continue
+            parts = line.split()
+            if len(parts) == 3:
+                rows.append([float(parts[0]), float(parts[1]), float(parts[2])])
+
+    if size <= 1 or len(rows) != size * size * size:
+        raise ValueError(f"Invalid 3D .cube LUT {lut_name}: expected {size**3} entries, got {len(rows)}")
+
+    # Adobe .cube ordering: R varies fastest, then G, then B -> shape (B, G, R, 3)
+    table = np.asarray(rows, dtype=np.float32).reshape(size, size, size, 3)
+    # Permute to (1, 3, D=B, H=G, W=R) for F.grid_sample 3D trilinear lookup
+    lut_tensor = torch.from_numpy(table).permute(3, 0, 1, 2).unsqueeze(0).contiguous()
+    return lut_tensor, domain_min, domain_max
+
+
+def _apply_3d_lut(img: torch.Tensor, lut_tensor: torch.Tensor, domain_min: list[float], domain_max: list[float]) -> torch.Tensor:
+    # img: (B, H, W, 3) in [0, 1]
+    device = img.device
+    dmin = torch.tensor(domain_min, dtype=torch.float32, device=device)
+    dmax = torch.tensor(domain_max, dtype=torch.float32, device=device)
+    span = torch.clamp(dmax - dmin, min=1e-6)
+    norm = ((img - dmin) / span).clamp(0.0, 1.0)
+    # grid_sample expects coordinates (x=R, y=G, z=B) in [-1, 1]
+    coords = norm * 2.0 - 1.0
+    b, h, w, _ = coords.shape
+    lut = lut_tensor.to(device=device, dtype=torch.float32)
+
+    out_frames = []
+    for i in range(b):
+        grid = coords[i].reshape(1, 1, h, w, 3)
+        sampled = F.grid_sample(lut, grid, mode="bilinear", padding_mode="border", align_corners=True)
+        out_frames.append(sampled[0, :, 0, :, :].permute(1, 2, 0))
+    return torch.stack(out_frames, dim=0)
+
+
+class MLXColorGradeLUT(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXColorGradeLUT",
+            display_name="Color Grade, 3D LUT & Film Grain",
+            category="image/mlx",
+            description="Commercial film look presets, Adobe .cube 3D LUT grading (from models/luts/), exposure/contrast/saturation/temp/tint, vignette, and deterministic per-frame film grain for images and video batches.",
+            inputs=[
+                IO.Image.Input("images"),
+                IO.Combo.Input(
+                    "film_look",
+                    options=list(_FILM_LOOK_PRESETS.keys()),
+                    default="Commercial Clean Punch",
+                ),
+                IO.Combo.Input(
+                    "cube_lut",
+                    options=_list_cube_luts(),
+                    default="none",
+                    tooltip="Optional .cube 3D LUT file placed in models/luts/.",
+                ),
+                IO.Float.Input("lut_strength", default=1.0, min=0.0, max=1.0, step=0.05),
+                IO.Float.Input("exposure_ev", default=0.0, min=-3.0, max=3.0, step=0.05),
+                IO.Float.Input("contrast", default=1.0, min=0.5, max=2.0, step=0.02),
+                IO.Float.Input("saturation", default=1.0, min=0.0, max=2.0, step=0.02),
+                IO.Float.Input("temperature", default=0.0, min=-1.0, max=1.0, step=0.02, tooltip="Negative = cooler blue, positive = warmer amber."),
+                IO.Float.Input("tint", default=0.0, min=-1.0, max=1.0, step=0.02, tooltip="Negative = green, positive = magenta."),
+                IO.Float.Input("shadows_lift", default=0.0, min=-0.25, max=0.25, step=0.01),
+                IO.Float.Input("highlights_gain", default=1.0, min=0.5, max=1.5, step=0.02),
+                IO.Float.Input("vignette", default=0.0, min=0.0, max=1.0, step=0.05),
+                IO.Float.Input("film_grain", default=0.0, min=0.0, max=0.25, step=0.005),
+                IO.Int.Input("seed", default=42, min=0, max=0xFFFFFFFF),
+            ],
+            outputs=[IO.Image.Output()],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        images: torch.Tensor,
+        film_look: str,
+        cube_lut: str,
+        lut_strength: float,
+        exposure_ev: float,
+        contrast: float,
+        saturation: float,
+        temperature: float,
+        tint: float,
+        shadows_lift: float,
+        highlights_gain: float,
+        vignette: float,
+        film_grain: float,
+        seed: int,
+    ) -> IO.NodeOutput:
+        preset = _FILM_LOOK_PRESETS.get(film_look, {})
+        x = images.to(torch.float32)
+        if x.ndim == 3:
+            x = x.unsqueeze(0)
+        base = x
+
+        exp = exposure_ev + preset.get("exposure_ev", 0.0)
+        con = contrast * preset.get("contrast", 1.0)
+        sat = saturation * preset.get("saturation", 1.0)
+        temp = temperature + preset.get("temperature", 0.0)
+        tnt = tint + preset.get("tint", 0.0)
+        lift = shadows_lift + preset.get("shadows_lift", 0.0)
+        gain = highlights_gain * preset.get("highlights_gain", 1.0)
+        split_to = preset.get("split_teal_orange", 0.0)
+        grain = film_grain + preset.get("film_grain", 0.0)
+
+        if abs(exp) > 1e-6:
+            x = x * (2.0 ** exp)
+        if abs(lift) > 1e-6 or abs(gain - 1.0) > 1e-6:
+            x = x * gain + lift * (1.0 - x.clamp(0.0, 1.0))
+        if abs(con - 1.0) > 1e-6:
+            x = (x - 0.5) * con + 0.5
+        if abs(temp) > 1e-6 or abs(tnt) > 1e-6:
+            wb = torch.tensor(
+                [1.0 + 0.18 * temp + 0.08 * tnt, 1.0 - 0.12 * tnt, 1.0 - 0.18 * temp + 0.08 * tnt],
+                dtype=torch.float32,
+                device=x.device,
+            )
+            x = x * wb
+        if split_to > 1e-6:
+            luma = (0.2126 * x[..., 0] + 0.7152 * x[..., 1] + 0.0722 * x[..., 2]).clamp(0.0, 1.0).unsqueeze(-1)
+            shadow_w = (1.0 - luma).pow(1.5)
+            high_w = luma.pow(1.5)
+            teal = torch.tensor([-0.08, 0.03, 0.09], dtype=torch.float32, device=x.device)
+            orange = torch.tensor([0.09, 0.03, -0.07], dtype=torch.float32, device=x.device)
+            x = x + split_to * (shadow_w * teal + high_w * orange)
+        if abs(sat - 1.0) > 1e-6:
+            luma = (0.2126 * x[..., 0] + 0.7152 * x[..., 1] + 0.0722 * x[..., 2]).unsqueeze(-1)
+            x = luma + (x - luma) * sat
+
+        x = x.clamp(0.0, 1.0)
+
+        if cube_lut and cube_lut != "none" and lut_strength > 0.0:
+            lut_t, dmin, dmax = _load_cube_lut(cube_lut)
+            graded = _apply_3d_lut(x, lut_t, dmin, dmax)
+            x = torch.lerp(x, graded, float(lut_strength))
+        elif film_look != "None (Manual Only)" and lut_strength < 1.0:
+            x = torch.lerp(base.clamp(0.0, 1.0), x, float(lut_strength))
+
+        if vignette > 1e-6:
+            _, h, w, _ = x.shape
+            yy = torch.linspace(-1.0, 1.0, h, device=x.device, dtype=torch.float32).unsqueeze(1)
+            xx = torch.linspace(-1.0, 1.0, w, device=x.device, dtype=torch.float32).unsqueeze(0)
+            rad2 = (xx * xx + yy * yy).clamp(0.0, 2.0)
+            vig = (1.0 - 0.55 * vignette * rad2).clamp(0.2, 1.0).unsqueeze(0).unsqueeze(-1)
+            x = x * vig
+
+        if grain > 1e-6:
+            gen = torch.Generator(device="cpu").manual_seed(int(seed))
+            noise = torch.randn((x.shape[0], x.shape[1], x.shape[2], 1), generator=gen, dtype=torch.float32).to(x.device)
+            # Midtone-weighted organic film grain (less noise in clipped whites/blacks)
+            luma = (0.2126 * x[..., 0] + 0.7152 * x[..., 1] + 0.0722 * x[..., 2]).unsqueeze(-1)
+            mid_mask = 4.0 * luma * (1.0 - luma)
+            x = x + noise * float(grain) * (0.35 + 0.65 * mid_mask)
+
+        return IO.NodeOutput(x.clamp(0.0, 1.0))
+
+
 class MLXVisionExtension(ComfyExtension):
     @override
     async def get_node_list(self) -> list[type[IO.ComfyNode]]:
-        return [MLXImageGenerate, MLXImageEdit, MLXSeedVR2Upscale]
+        return [MLXImageGenerate, MLXImageEdit, MLXSeedVR2Upscale, MLXColorGradeLUT]
 
 
 async def comfy_entrypoint() -> MLXVisionExtension:
