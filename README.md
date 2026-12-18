@@ -18,18 +18,23 @@ Unified Apple Silicon (Metal / MLX) visual studio node pack for ComfyUI — powe
 - Native Apple Metal **SeedVR2** 1-step diffusion super-resolution and restoration (`numz/SeedVR2_comfyUI`).
 - Supports `scale_factor` (`2x`, `3x`, `4x`) or `target_short_side` (`1080`, `1440`, `2160`), plus `softness` (`0.3–0.5` recommended for natural portraits without over-sharpened skin).
 
-### 4. `Color Grade, 3D LUT & Film Grain` (`MLXColorGradeLUT`)
+### 4. `MLX Comfy Tatami PBR (5 Maps)` (`MLXComfyTatamiPBR`)
+- Native Apple Silicon **MLX** port of [`Comfy-Org/Comfy-Tatami`](https://huggingface.co/Comfy-Org/Comfy-Tatami) (Apache-2.0) — turns any surface photo or generated texture into all **5 matched PBR maps** (`basecolor`, `normal`, `height`, `roughness`, `ao`) from **one single node**.
+- Runs the 60-layer `Qwen-Image-Edit-2509` transformer in **8-bit MLX** (`~24 GB` peak RAM, `0.99993` correlation with BF16) or **4-bit MLX** (`~13 GB` RAM for 32 GB Macs) with dynamic zero-reload LoRA switching (**`~2.65s/map`** warm on M1 Ultra — **6.6× faster** than BF16 MPS!).
+- Automatically uses local `models/diffusion_models/qwen_image_edit_2509_bf16.safetensors` if present, or auto-downloads pre-quantized `mflux-community/qwen-image-edit-2509-mflux-q{8,4}` transformer shards + `Comfy-Org/Comfy-Tatami` LoRAs/VAEs/embeddings on first run.
+
+### 5. `Color Grade, 3D LUT & Film Grain` (`MLXColorGradeLUT`)
 - Commercial finishing node for both still images and full video frame batches.
 - Includes 6 built-in film look presets (`Commercial Clean Punch`, `Teal & Orange Cinema`, `Warm Golden Hour`, `Cool Luxury Tech`, `Kodak 2383 Warm Film`, `Matte Editorial Desat`) plus trilinear **Adobe `.cube` 3D LUT** support (place `.cube` files in `models/luts/`).
 - Full grading controls: exposure (EV), contrast, saturation, color temperature, tint, shadow lift, highlight gain, vignette, and deterministic midtone-weighted per-frame film grain.
 
-### 5. `Meme Caption & White Bar` (`MLXMemeCaption`)
+### 6. `Meme Caption & White Bar` (`MLXMemeCaption`)
 - Adds **White Header Bar** captions (Reels / TikTok / X style, even-height safe for H.264) or **Classic Impact (Top + Bottom)** outlined captions across images or full video batches.
 
-### 6. `Burn Timed Subtitles (SRT)` (`MLXBurnSubtitles`)
+### 7. `Burn Timed Subtitles (SRT)` (`MLXBurnSubtitles`)
 - Burns time-synced `.srt` captions (directly wired from `MLXTranscribe.srt`) onto video frames in **Viral Bold Pop (Yellow)**, **Clean White Outline**, or **Boxed Caption Bar** styles.
 
-### 7. `Meme Video FX` (`MLXMemeFX`)
+### 8. `Meme Video FX` (`MLXMemeFX`)
 - Comedic social/meme effects for images and videos: **Dramatic Zoom-In**, **Freeze-Frame B&W (Record Scratch)**, **Deep-Fry (Crispy Meme)**, and **VHS / Retro CRT Glitch**.
 
 ## Best-Practice Settings by Model
@@ -54,3 +59,4 @@ Example workflows are included in `example_workflows/`.
 ## Credits
 
 - [`filipstrand/mflux`](https://github.com/filipstrand/mflux) — MLX image generation, editing, and upscaling backend
+- [`Comfy-Org/Comfy-Tatami`](https://huggingface.co/Comfy-Org/Comfy-Tatami) (Apache-2.0) — PBR LoRA weights, Marigold v2 VAEs, and conditioning embeddings
