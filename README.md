@@ -32,6 +32,12 @@ Unified Apple Silicon (Metal / MLX) visual studio node pack for ComfyUI — powe
 ### 7. `Meme Video FX` (`MLXMemeFX`)
 - Comedic social/meme effects for images and videos: **Dramatic Zoom-In**, **Freeze-Frame B&W (Record Scratch)**, **Deep-Fry (Crispy Meme)**, and **VHS / Retro CRT Glitch**.
 
+### 8. `Game Sprite Sheet & VFX Flipbook Packer` (`MLXSpriteSheetAndFlipbook`)
+- Packs animation frame batches into pivot-aligned RGBA sprite sheets (`Bottom Center` for zero-jitter characters, `Center` for VFX explosions/spells) with auto background keying or luma-keying for fire/magic VFX, and exports PNG + Godot/Unity/Phaser atlas `.json`.
+
+### 9. `Game UI / Inventory Icon Packer (RGBA)` (`MLXGameIconPacker`)
+- Auto-keys, trims, centers, adds optional crisp dark UI outlines & drop shadows, and exports power-of-two (`64/128/256/512px`) transparent RGBA game icons.
+
 > Looking for **MLX Comfy Tatami PBR (5 Maps)** and 3D worldbuilding tools? That node moved into [`ProjectAtlantis-dev/comfyui-atlantis-worldbuilding`](https://github.com/ProjectAtlantis-dev/comfyui-atlantis-worldbuilding) with the exact same `MLXComfyTatamiPBR` node ID (zero workflow breakage) plus seamless tiling, ORM packing, 360° HDRI skyboxes, and 3D terrain export.
 
 ## Best-Practice Settings by Model

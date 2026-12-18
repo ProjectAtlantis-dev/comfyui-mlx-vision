@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import json
 import math
 import os
 import re
@@ -15,7 +16,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from comfy_api.latest import ComfyExtension, IO
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from typing_extensions import override
 
 _T2I_MODELS = {
@@ -1322,6 +1323,303 @@ class MLXMemeFX(IO.ComfyNode):
         return IO.NodeOutput(out.clamp(0.0, 1.0))
 
 
+def _extract_rgba_frames(
+    images: torch.Tensor,
+    masks: torch.Tensor | None,
+    alpha_mode: str,
+    luma_threshold: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return (rgb_u8 [N,H,W,3], alpha_f32 [N,H,W]) using mask, corner bg chroma, or luma (for fire/magic VFX)."""
+    x = images[:, :, :, :3].detach().cpu().to(torch.float32).clamp(0.0, 1.0)
+    n, h, w, _ = x.shape
+
+    if masks is not None:
+        m = masks.detach().cpu().to(torch.float32)
+        if m.ndim == 2:
+            m = m.unsqueeze(0)
+        if m.shape[0] != n:
+            m = m[0:1].expand(n, -1, -1)
+        if int(m.shape[1]) != h or int(m.shape[2]) != w:
+            m = F.interpolate(m.unsqueeze(1), size=(h, w), mode="bilinear", align_corners=False).squeeze(1)
+        alpha = m.clamp(0.0, 1.0).numpy()
+    elif alpha_mode == "Luma Key (Fire / Magic VFX on Black)":
+        luma = (0.2126 * x[:, :, :, 0] + 0.7152 * x[:, :, :, 1] + 0.0722 * x[:, :, :, 2]).numpy()
+        t = float(luma_threshold)
+        alpha = np.clip((luma - t) / max(1e-4, 1.0 - t), 0.0, 1.0)
+    elif alpha_mode == "Auto Background Key (Solid Corners)":
+        x_np = x.numpy()
+        alpha = np.ones((n, h, w), dtype=np.float32)
+        for i in range(n):
+            corners = np.stack([x_np[i, 0, 0], x_np[i, 0, -1], x_np[i, -1, 0], x_np[i, -1, -1]], axis=0)
+            bg = corners.mean(axis=0, keepdims=True)[None, :, :]
+            dist = np.max(np.abs(x_np[i] - bg), axis=-1)
+            t = max(0.02, float(luma_threshold))
+            alpha[i] = np.clip((dist - t) / max(0.04, t), 0.0, 1.0)
+    else:
+        alpha = np.ones((n, h, w), dtype=np.float32)
+
+    rgb_u8 = np.clip(np.round(x.numpy() * 255.0), 0, 255).astype(np.uint8)
+    return rgb_u8, alpha.astype(np.float32)
+
+
+class MLXSpriteSheetAndFlipbook(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXSpriteSheetAndFlipbook",
+            display_name="Game Sprite Sheet & VFX Flipbook Packer",
+            category="image/mlx",
+            description=(
+                "Packs any animation frame batch into a pivot-aligned RGBA sprite sheet or looping VFX flipbook "
+                "(Unreal Niagara / Unity VFX Graph / Godot SpriteFrames / Phaser) with matching atlas JSON."
+            ),
+            inputs=[
+                IO.Image.Input("images", tooltip="Animation frame batch (e.g. LTX-2 video frames or edited sprites)."),
+                IO.Int.Input("columns", default=4, min=1, max=16, step=1),
+                IO.Int.Input("rows", default=4, min=1, max=16, step=1),
+                IO.Int.Input("cell_size", default=256, min=32, max=1024, step=32),
+                IO.Combo.Input(
+                    "pivot_align",
+                    options=[
+                        "Bottom Center (Characters — No Foot Jitter)",
+                        "Center (VFX Explosions / Spells)",
+                        "None (Full Frame Resize)",
+                    ],
+                    default="Bottom Center (Characters — No Foot Jitter)",
+                ),
+                IO.Combo.Input(
+                    "alpha_mode",
+                    options=[
+                        "Auto Background Key (Solid Corners)",
+                        "Luma Key (Fire / Magic VFX on Black)",
+                        "Opaque (No Keying)",
+                    ],
+                    default="Auto Background Key (Solid Corners)",
+                ),
+                IO.Float.Input("key_threshold", default=0.06, min=0.0, max=0.5, step=0.01),
+                IO.Float.Input("padding_fraction", default=0.06, min=0.0, max=0.3, step=0.01),
+                IO.Boolean.Input("save_rgba_and_json", default=True),
+                IO.String.Input("filename_prefix", default="game_2d/flipbook"),
+                IO.Mask.Input("masks", optional=True, tooltip="Optional per-frame alpha masks (1.0 = opaque foreground)."),
+            ],
+            outputs=[
+                IO.Image.Output(display_name="sprite_sheet_rgb"),
+                IO.Mask.Output(display_name="sprite_sheet_alpha"),
+                IO.String.Output(display_name="atlas_json"),
+                IO.String.Output(display_name="saved_paths"),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        images: torch.Tensor,
+        columns: int,
+        rows: int,
+        cell_size: int,
+        pivot_align: str,
+        alpha_mode: str,
+        key_threshold: float,
+        padding_fraction: float,
+        save_rgba_and_json: bool,
+        filename_prefix: str,
+        masks: torch.Tensor | None = None,
+    ) -> IO.NodeOutput:
+        cols, rws, cell = int(columns), int(rows), int(cell_size)
+        total_slots = cols * rws
+        n_in = int(images.shape[0])
+        # Uniformly sample frames to fit cols * rows cleanly
+        if n_in >= total_slots:
+            idxs = np.linspace(0, n_in - 1, total_slots, dtype=np.int64)
+            sel_img = images[idxs]
+            sel_msk = masks[idxs] if (masks is not None and masks.shape[0] >= n_in) else masks
+        else:
+            sel_img = images
+            sel_msk = masks
+
+        rgb_u8, alpha_f = _extract_rgba_frames(sel_img, sel_msk, alpha_mode, key_threshold)
+        n_frames = rgb_u8.shape[0]
+        sheet_w, sheet_h = cols * cell, rws * cell
+        sheet = Image.new("RGBA", (sheet_w, sheet_h), (0, 0, 0, 0))
+        pad_px = int(round(cell * float(padding_fraction)))
+        inner = max(8, cell - 2 * pad_px)
+
+        frames_meta = {}
+        for fi in range(min(n_frames, total_slots)):
+            a_u8 = np.clip(np.round(alpha_f[fi] * 255.0), 0, 255).astype(np.uint8)
+            rgba = np.concatenate([rgb_u8[fi], a_u8[:, :, None]], axis=-1)
+            pil_f = Image.fromarray(rgba, mode="RGBA")
+
+            if pivot_align != "None (Full Frame Resize)":
+                ys, xs = np.where(a_u8 > 16)
+                if ys.size > 0:
+                    pil_crop = pil_f.crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
+                else:
+                    pil_crop = pil_f
+                cw, ch = pil_crop.size
+                scale = min(inner / max(1, cw), inner / max(1, ch))
+                nw, nh = max(1, int(round(cw * scale))), max(1, int(round(ch * scale)))
+                resized = pil_crop.resize((nw, nh), Image.Resampling.LANCZOS)
+                ox = (cell - nw) // 2
+                oy = (cell - pad_px - nh) if "Bottom Center" in pivot_align else (cell - nh) // 2
+            else:
+                resized = pil_f.resize((cell, cell), Image.Resampling.LANCZOS)
+                ox, oy = 0, 0
+
+            col_i = fi % cols
+            row_i = fi // cols
+            cx, cy = col_i * cell, row_i * cell
+            sheet.paste(resized, (cx + ox, cy + oy), resized)
+            frames_meta[f"frame_{fi:03d}"] = {
+                "frame": {"x": cx, "y": cy, "w": cell, "h": cell},
+                "rotated": False,
+                "trimmed": False,
+                "spriteSourceSize": {"x": 0, "y": 0, "w": cell, "h": cell},
+                "sourceSize": {"w": cell, "h": cell},
+                "pivot": {"x": 0.5, "y": 1.0 if "Bottom Center" in pivot_align else 0.5},
+            }
+
+        atlas_dict = {
+            "frames": frames_meta,
+            "meta": {
+                "app": "ComfyUI MLX Vision Studio",
+                "size": {"w": sheet_w, "h": sheet_h},
+                "grid": {"columns": cols, "rows": rws, "cell_size": cell, "frame_count": min(n_frames, total_slots)},
+                "scale": "1",
+            },
+        }
+        atlas_json = json.dumps(atlas_dict, indent=2)
+
+        saved_paths: list[str] = []
+        if save_rgba_and_json:
+            out_dir = folder_paths.get_output_directory()
+            full_folder, base, counter, _, _ = folder_paths.get_save_image_path(filename_prefix, out_dir, sheet_w, sheet_h)
+            os.makedirs(full_folder, exist_ok=True)
+            png_path = os.path.join(full_folder, f"{base}_{counter:05d}_{cols}x{rws}.png")
+            json_path = os.path.join(full_folder, f"{base}_{counter:05d}_{cols}x{rws}.json")
+            sheet.save(png_path, format="PNG")
+            with open(json_path, "w", encoding="utf-8") as f:
+                f.write(atlas_json)
+            saved_paths = [png_path, json_path]
+
+        sheet_np = np.asarray(sheet, dtype=np.float32) / 255.0
+        rgb_out = torch.from_numpy(sheet_np[:, :, :3]).unsqueeze(0)
+        alpha_out = torch.from_numpy(sheet_np[:, :, 3]).unsqueeze(0)
+        return IO.NodeOutput(rgb_out, alpha_out, atlas_json, " | ".join(saved_paths))
+
+
+class MLXGameIconPacker(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXGameIconPacker",
+            display_name="Game UI / Inventory Icon Packer (RGBA)",
+            category="image/mlx",
+            description=(
+                "Cleans, trims, centers, adds optional crisp UI outline & drop-shadow, and exports power-of-two "
+                "transparent RGBA game icons (64/128/256/512px) for inventory, skills, and HUD panels."
+            ),
+            inputs=[
+                IO.Image.Input("images"),
+                IO.Combo.Input("icon_size", options=["64", "128", "256", "512"], default="256"),
+                IO.Float.Input("margin_fraction", default=0.10, min=0.0, max=0.35, step=0.01),
+                IO.Combo.Input(
+                    "alpha_mode",
+                    options=[
+                        "Auto Background Key (Solid Corners)",
+                        "Luma Key (Fire / Magic VFX on Black)",
+                        "Opaque (No Keying)",
+                    ],
+                    default="Auto Background Key (Solid Corners)",
+                ),
+                IO.Float.Input("key_threshold", default=0.06, min=0.0, max=0.5, step=0.01),
+                IO.Int.Input("outline_px", default=2, min=0, max=12, step=1),
+                IO.Boolean.Input("add_drop_shadow", default=True),
+                IO.Boolean.Input("save_rgba_pngs", default=True),
+                IO.String.Input("filename_prefix", default="game_2d/icons/icon"),
+                IO.Mask.Input("masks", optional=True),
+            ],
+            outputs=[
+                IO.Image.Output(display_name="icons_rgb"),
+                IO.Mask.Output(display_name="icons_alpha"),
+                IO.String.Output(display_name="saved_paths"),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        images: torch.Tensor,
+        icon_size: str,
+        margin_fraction: float,
+        alpha_mode: str,
+        key_threshold: float,
+        outline_px: int,
+        add_drop_shadow: bool,
+        save_rgba_pngs: bool,
+        filename_prefix: str,
+        masks: torch.Tensor | None = None,
+    ) -> IO.NodeOutput:
+        size = int(icon_size)
+        pad = int(round(size * float(margin_fraction)))
+        inner = max(8, size - 2 * pad)
+        rgb_u8, alpha_f = _extract_rgba_frames(images, masks, alpha_mode, key_threshold)
+
+        out_rgb_list = []
+        out_a_list = []
+        saved_paths = []
+        out_dir = folder_paths.get_output_directory()
+        full_folder, base, counter, _, _ = folder_paths.get_save_image_path(filename_prefix, out_dir, size, size)
+        if save_rgba_pngs:
+            os.makedirs(full_folder, exist_ok=True)
+
+        for i in range(rgb_u8.shape[0]):
+            a_u8 = np.clip(np.round(alpha_f[i] * 255.0), 0, 255).astype(np.uint8)
+            pil_f = Image.fromarray(np.concatenate([rgb_u8[i], a_u8[:, :, None]], axis=-1), mode="RGBA")
+            ys, xs = np.where(a_u8 > 16)
+            pil_crop = pil_f.crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)) if ys.size > 0 else pil_f
+            cw, ch = pil_crop.size
+            scale = min(inner / max(1, cw), inner / max(1, ch))
+            nw, nh = max(1, int(round(cw * scale))), max(1, int(round(ch * scale)))
+            resized = pil_crop.resize((nw, nh), Image.Resampling.LANCZOS)
+
+            canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            ox, oy = (size - nw) // 2, (size - nh) // 2
+            fg_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            fg_layer.paste(resized, (ox, oy), resized)
+            fg_alpha = fg_layer.getchannel("A")
+
+            if add_drop_shadow:
+                sh_a = fg_alpha.filter(ImageFilter.GaussianBlur(radius=max(1.5, size * 0.025)))
+                sh_a = sh_a.point(lambda v: int(v * 0.55))
+                shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+                shadow.putalpha(sh_a)
+                canvas.alpha_composite(shadow, (max(1, size // 64), max(2, size // 42)))
+
+            if int(outline_px) > 0:
+                dil = fg_alpha.filter(ImageFilter.MaxFilter(size=int(outline_px) * 2 + 1))
+                outline = Image.new("RGBA", (size, size), (12, 12, 16, 255))
+                outline.putalpha(dil)
+                canvas.alpha_composite(outline)
+
+            canvas.alpha_composite(fg_layer)
+
+            if save_rgba_pngs:
+                path = os.path.join(full_folder, f"{base}_{counter + i:05d}_{size}px.png")
+                canvas.save(path, format="PNG")
+                saved_paths.append(path)
+
+            arr = np.asarray(canvas, dtype=np.float32) / 255.0
+            out_rgb_list.append(arr[:, :, :3])
+            out_a_list.append(arr[:, :, 3])
+
+        return IO.NodeOutput(
+            torch.from_numpy(np.stack(out_rgb_list, axis=0)),
+            torch.from_numpy(np.stack(out_a_list, axis=0)),
+            " | ".join(saved_paths),
+        )
+
+
 class MLXVisionExtension(ComfyExtension):
     @override
     async def get_node_list(self) -> list[type[IO.ComfyNode]]:
@@ -1333,6 +1631,8 @@ class MLXVisionExtension(ComfyExtension):
             MLXMemeCaption,
             MLXBurnSubtitles,
             MLXMemeFX,
+            MLXSpriteSheetAndFlipbook,
+            MLXGameIconPacker,
         ]
 
 
