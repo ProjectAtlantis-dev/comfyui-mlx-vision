@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import gc
+import math
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from comfy_api.latest import ComfyExtension, IO
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from typing_extensions import override
 
 _T2I_MODELS = {
@@ -797,10 +799,541 @@ class MLXColorGradeLUT(IO.ComfyNode):
         return IO.NodeOutput(x.clamp(0.0, 1.0))
 
 
+_FONT_CANDIDATES: dict[str, list[str]] = {
+    "Impact (Classic Meme)": [
+        "/System/Library/Fonts/Supplemental/Impact.ttf",
+        "/Library/Fonts/Impact.ttf",
+        "/usr/share/fonts/truetype/msttcorefonts/Impact.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+    ],
+    "Bold Sans (Reels / TikTok / X)": [
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ],
+    "Heavy Sans (Arial Black)": [
+        "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ],
+    "Comic Sans (Shitpost)": [
+        "/System/Library/Fonts/Supplemental/Comic Sans MS Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Comic Sans MS.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ],
+}
+
+
+def _load_meme_font(style: str, px_size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    px_size = max(12, int(px_size))
+    for path in _FONT_CANDIDATES.get(style, []) + _FONT_CANDIDATES["Bold Sans (Reels / TikTok / X)"]:
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, px_size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
+def _wrap_text_pixels(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -> list[str]:
+    lines: list[str] = []
+    for para in text.splitlines():
+        words = para.split()
+        if not words:
+            lines.append("")
+            continue
+        cur = words[0]
+        for w in words[1:]:
+            test = f"{cur} {w}"
+            bbox = draw.textbbox((0, 0), test, font=font)
+            if (bbox[2] - bbox[0]) <= max_width:
+                cur = test
+            else:
+                lines.append(cur)
+                cur = w
+        lines.append(cur)
+    return lines
+
+
+def _parse_srt_entries(srt_text: str) -> list[tuple[float, float, str]]:
+    pattern = re.compile(
+        r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})"
+    )
+    entries: list[tuple[float, float, str]] = []
+    blocks = re.split(r"\r?\n\r?\n+", (srt_text or "").strip())
+    for blk in blocks:
+        lines = [l.strip() for l in blk.splitlines() if l.strip()]
+        if not lines:
+            continue
+        ts_idx = -1
+        match = None
+        for i, line in enumerate(lines):
+            m = pattern.search(line)
+            if m:
+                ts_idx = i
+                match = m
+                break
+        if match is None or ts_idx + 1 >= len(lines):
+            continue
+        h1, m1, s1, ms1, h2, m2, s2, ms2 = match.groups()
+        t_start = int(h1) * 3600 + int(m1) * 60 + int(s1) + int(ms1.ljust(3, "0")) / 1000.0
+        t_end = int(h2) * 3600 + int(m2) * 60 + int(s2) + int(ms2.ljust(3, "0")) / 1000.0
+        caption = "\n".join(lines[ts_idx + 1 :]).strip()
+        if caption:
+            entries.append((t_start, max(t_end, t_start + 0.05), caption))
+    return entries
+
+
+class MLXMemeCaption(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXMemeCaption",
+            display_name="Meme Caption & White Bar",
+            category="image/mlx",
+            description="Add viral White Header Bar captions (Reels/TikTok/X style) or Classic Top/Bottom Impact meme text to images or full video batches.",
+            inputs=[
+                IO.Image.Input("images"),
+                IO.Combo.Input(
+                    "layout",
+                    options=[
+                        "White Header Bar (Reels / TikTok / X)",
+                        "Classic Impact (Top + Bottom)",
+                    ],
+                    default="White Header Bar (Reels / TikTok / X)",
+                ),
+                IO.String.Input(
+                    "top_text",
+                    default="POV: YOU JUST DISCOVERED LOCAL MLX",
+                    multiline=True,
+                    tooltip="Header bar text (White Header Bar mode) or top meme caption (Classic Impact mode).",
+                ),
+                IO.String.Input(
+                    "bottom_text",
+                    default="",
+                    multiline=True,
+                    optional=True,
+                    tooltip="Bottom meme caption (used in Classic Impact mode).",
+                ),
+                IO.Combo.Input(
+                    "font_style",
+                    options=list(_FONT_CANDIDATES.keys()),
+                    default="Bold Sans (Reels / TikTok / X)",
+                ),
+                IO.Float.Input(
+                    "font_scale",
+                    default=1.0,
+                    min=0.4,
+                    max=2.5,
+                    step=0.05,
+                    tooltip="Relative font size multiplier.",
+                ),
+                IO.Boolean.Input(
+                    "all_caps",
+                    default=False,
+                    tooltip="Force UPPERCASE text (auto-recommended for Classic Impact).",
+                ),
+            ],
+            outputs=[IO.Image.Output()],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        images: torch.Tensor,
+        layout: str,
+        top_text: str,
+        font_style: str,
+        font_scale: float,
+        all_caps: bool,
+        bottom_text: str = "",
+    ) -> IO.NodeOutput:
+        x = images.to(torch.float32)
+        if x.ndim == 3:
+            x = x.unsqueeze(0)
+        b, h, w, _ = x.shape
+
+        top_str = (top_text or "").strip()
+        bot_str = (bottom_text or "").strip()
+        if all_caps:
+            top_str = top_str.upper()
+            bot_str = bot_str.upper()
+
+        if layout.startswith("White Header Bar"):
+            if not top_str:
+                return IO.NodeOutput(x)
+            font_px = max(18, int(round(w * 0.052 * float(font_scale))))
+            font = _load_meme_font(font_style, font_px)
+            pad_x = max(16, int(round(w * 0.05)))
+            pad_y = max(18, int(round(font_px * 0.6)))
+            scratch = Image.new("RGB", (w, 64), (255, 255, 255))
+            draw = ImageDraw.Draw(scratch)
+            lines = _wrap_text_pixels(draw, top_str, font, max(64, w - 2 * pad_x))
+            line_h = int(round(font_px * 1.25))
+            bar_h = max(int(round(h * 0.14)), pad_y * 2 + line_h * max(1, len(lines)))
+            # Keep total height even for video codecs (H.264 / yuv420p)
+            if (bar_h + h) % 2 != 0:
+                bar_h += 1
+
+            bar = Image.new("RGB", (w, bar_h), (255, 255, 255))
+            bdraw = ImageDraw.Draw(bar)
+            total_text_h = line_h * len(lines)
+            y = (bar_h - total_text_h) // 2
+            for line in lines:
+                bbox = bdraw.textbbox((0, 0), line, font=font)
+                tw = bbox[2] - bbox[0]
+                bdraw.text(((w - tw) // 2, y), line, font=font, fill=(15, 15, 15))
+                y += line_h
+
+            bar_t = torch.from_numpy(np.asarray(bar, dtype=np.float32) / 255.0).to(x.device).unsqueeze(0).expand(b, -1, -1, -1)
+            return IO.NodeOutput(torch.cat([bar_t, x], dim=1))
+
+        # Classic Impact Top + Bottom overlay rendered once and composited across all frames
+        font_px = max(20, int(round(h * 0.075 * float(font_scale))))
+        font = _load_meme_font(font_style, font_px)
+        stroke_w = max(2, int(round(font_px * 0.08)))
+        pad_x = max(16, int(round(w * 0.04)))
+        pad_y = max(14, int(round(h * 0.03)))
+
+        overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        odraw = ImageDraw.Draw(overlay)
+        line_h = int(round(font_px * 1.15))
+
+        if top_str:
+            top_lines = _wrap_text_pixels(odraw, top_str, font, max(64, w - 2 * pad_x))
+            y = pad_y
+            for line in top_lines:
+                bbox = odraw.textbbox((0, 0), line, font=font, stroke_width=stroke_w)
+                tw = bbox[2] - bbox[0]
+                odraw.text(
+                    ((w - tw) // 2, y),
+                    line,
+                    font=font,
+                    fill=(255, 255, 255, 255),
+                    stroke_width=stroke_w,
+                    stroke_fill=(0, 0, 0, 255),
+                )
+                y += line_h
+
+        if bot_str:
+            bot_lines = _wrap_text_pixels(odraw, bot_str, font, max(64, w - 2 * pad_x))
+            total_h = line_h * len(bot_lines)
+            y = max(pad_y, h - pad_y - total_h)
+            for line in bot_lines:
+                bbox = odraw.textbbox((0, 0), line, font=font, stroke_width=stroke_w)
+                tw = bbox[2] - bbox[0]
+                odraw.text(
+                    ((w - tw) // 2, y),
+                    line,
+                    font=font,
+                    fill=(255, 255, 255, 255),
+                    stroke_width=stroke_w,
+                    stroke_fill=(0, 0, 0, 255),
+                )
+                y += line_h
+
+        ov_np = np.asarray(overlay, dtype=np.float32) / 255.0
+        ov_rgb = torch.from_numpy(ov_np[..., :3]).to(x.device).unsqueeze(0)
+        ov_a = torch.from_numpy(ov_np[..., 3:4]).to(x.device).unsqueeze(0)
+        out = x * (1.0 - ov_a) + ov_rgb * ov_a
+        return IO.NodeOutput(out.clamp(0.0, 1.0))
+
+
+class MLXBurnSubtitles(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXBurnSubtitles",
+            display_name="Burn Timed Subtitles (SRT)",
+            category="image/mlx",
+            description="Burn time-synced viral social captions (SRT from MLXTranscribe or manual SRT) directly onto video frames.",
+            inputs=[
+                IO.Image.Input("images"),
+                IO.Float.Input("fps", default=24.0, min=1.0, max=120.0, step=0.5),
+                IO.String.Input(
+                    "srt",
+                    default="",
+                    multiline=True,
+                    tooltip="Connect MLXTranscribe.srt output or paste standard .srt captions.",
+                ),
+                IO.Combo.Input(
+                    "style",
+                    options=[
+                        "Viral Bold Pop (Yellow)",
+                        "Clean White Outline",
+                        "Boxed Caption Bar",
+                    ],
+                    default="Viral Bold Pop (Yellow)",
+                ),
+                IO.Combo.Input(
+                    "position",
+                    options=["lower_third", "center", "bottom", "top"],
+                    default="lower_third",
+                ),
+                IO.Float.Input("font_scale", default=1.0, min=0.4, max=2.5, step=0.05),
+                IO.Boolean.Input("all_caps", default=True),
+            ],
+            outputs=[IO.Image.Output()],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        images: torch.Tensor,
+        fps: float,
+        srt: str,
+        style: str,
+        position: str,
+        font_scale: float,
+        all_caps: bool,
+    ) -> IO.NodeOutput:
+        x = images.to(torch.float32)
+        if x.ndim == 3:
+            x = x.unsqueeze(0)
+        entries = _parse_srt_entries(srt)
+        if not entries:
+            return IO.NodeOutput(x)
+
+        b, h, w, _ = x.shape
+        font_px = max(18, int(round(h * 0.058 * float(font_scale))))
+        font_key = "Heavy Sans (Arial Black)" if style.startswith("Viral") else "Bold Sans (Reels / TikTok / X)"
+        font = _load_meme_font(font_key, font_px)
+        stroke_w = max(2, int(round(font_px * 0.09)))
+        pad_x = max(20, int(round(w * 0.06)))
+        line_h = int(round(font_px * 1.22))
+
+        fill_rgba = (255, 232, 32, 255) if style.startswith("Viral") else (255, 255, 255, 255)
+        draw_box = style == "Boxed Caption Bar"
+
+        rendered_cache: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+
+        def get_overlay(cap_text: str) -> tuple[torch.Tensor, torch.Tensor]:
+            if cap_text in rendered_cache:
+                return rendered_cache[cap_text]
+            overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            odraw = ImageDraw.Draw(overlay)
+            lines = _wrap_text_pixels(odraw, cap_text, font, max(64, w - 2 * pad_x))
+            total_h = line_h * len(lines)
+            if position == "top":
+                y0 = max(16, int(round(h * 0.07)))
+            elif position == "center":
+                y0 = (h - total_h) // 2
+            elif position == "bottom":
+                y0 = max(16, h - int(round(h * 0.06)) - total_h)
+            else:
+                y0 = max(16, int(round(h * 0.74)) - total_h // 2)
+
+            if draw_box and lines:
+                max_lw = max(odraw.textbbox((0, 0), ln, font=font)[2] for ln in lines)
+                bx0 = max(8, (w - max_lw) // 2 - 18)
+                bx1 = min(w - 8, (w + max_lw) // 2 + 18)
+                by0 = max(8, y0 - 12)
+                by1 = min(h - 8, y0 + total_h + 12)
+                odraw.rounded_rectangle([bx0, by0, bx1, by1], radius=12, fill=(0, 0, 0, 190))
+
+            y = y0
+            for ln in lines:
+                bbox = odraw.textbbox((0, 0), ln, font=font, stroke_width=0 if draw_box else stroke_w)
+                tw = bbox[2] - bbox[0]
+                tx = (w - tw) // 2
+                if not draw_box:
+                    # Drop shadow for crisp readability on bright meme footage
+                    odraw.text((tx + 2, y + 3), ln, font=font, fill=(0, 0, 0, 210), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 210))
+                odraw.text(
+                    (tx, y),
+                    ln,
+                    font=font,
+                    fill=fill_rgba,
+                    stroke_width=0 if draw_box else stroke_w,
+                    stroke_fill=(0, 0, 0, 255),
+                )
+                y += line_h
+
+            ov_np = np.asarray(overlay, dtype=np.float32) / 255.0
+            pair = (torch.from_numpy(ov_np[..., :3]).to(x.device), torch.from_numpy(ov_np[..., 3:4]).to(x.device))
+            rendered_cache[cap_text] = pair
+            return pair
+
+        out = x.clone()
+        fps_f = max(1.0, float(fps))
+        for i in range(b):
+            t = i / fps_f
+            active = ""
+            for t0, t1, cap in entries:
+                if t0 <= t < t1:
+                    active = cap.upper() if all_caps else cap
+                    break
+            if active:
+                rgb, alpha = get_overlay(active)
+                out[i] = out[i] * (1.0 - alpha) + rgb * alpha
+
+        return IO.NodeOutput(out.clamp(0.0, 1.0))
+
+
+class MLXMemeFX(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXMemeFX",
+            display_name="Meme Video FX (Zoom / Freeze / Deep-Fry / VHS)",
+            category="image/mlx",
+            description="Comedic meme effects for images and video batches: dramatic zoom-in, record-scratch B&W freeze frame, deep-fry saturation/sharpen, and retro VHS/CRT glitch.",
+            inputs=[
+                IO.Image.Input("images"),
+                IO.Combo.Input(
+                    "effect",
+                    options=[
+                        "Dramatic Zoom-In",
+                        "Freeze-Frame B&W (Record Scratch)",
+                        "Deep-Fry (Crispy Meme)",
+                        "VHS / Retro CRT Glitch",
+                        "None (Passthrough)",
+                    ],
+                    default="Dramatic Zoom-In",
+                ),
+                IO.Float.Input("intensity", default=0.6, min=0.0, max=1.0, step=0.05),
+                IO.Float.Input(
+                    "freeze_at_pct",
+                    default=0.6,
+                    min=0.0,
+                    max=0.95,
+                    step=0.05,
+                    tooltip="Where in the clip (0.0-0.95) to trigger the Freeze-Frame B&W punchline.",
+                ),
+                IO.Float.Input(
+                    "zoom_center_x",
+                    default=0.5,
+                    min=0.1,
+                    max=0.9,
+                    step=0.05,
+                    tooltip="Horizontal zoom target (0.5 = center).",
+                ),
+                IO.Float.Input(
+                    "zoom_center_y",
+                    default=0.45,
+                    min=0.1,
+                    max=0.9,
+                    step=0.05,
+                    tooltip="Vertical zoom target (0.45 = face area).",
+                ),
+                IO.Int.Input("seed", default=42, min=0, max=0xFFFFFFFF),
+            ],
+            outputs=[IO.Image.Output()],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        images: torch.Tensor,
+        effect: str,
+        intensity: float,
+        freeze_at_pct: float,
+        zoom_center_x: float,
+        zoom_center_y: float,
+        seed: int,
+    ) -> IO.NodeOutput:
+        x = images.to(torch.float32)
+        if x.ndim == 3:
+            x = x.unsqueeze(0)
+        if effect == "None (Passthrough)" or intensity <= 0.0:
+            return IO.NodeOutput(x.clamp(0.0, 1.0))
+
+        b, h, w, _ = x.shape
+
+        def zoom_frame(frame_hwc: torch.Tensor, scale: float) -> torch.Tensor:
+            if scale <= 1.001:
+                return frame_hwc
+            crop_h = max(16, int(round(h / scale)))
+            crop_w = max(16, int(round(w / scale)))
+            cy = int(round(zoom_center_y * h))
+            cx = int(round(zoom_center_x * w))
+            y0 = max(0, min(h - crop_h, cy - crop_h // 2))
+            x0 = max(0, min(w - crop_w, cx - crop_w // 2))
+            cropped = frame_hwc[y0 : y0 + crop_h, x0 : x0 + crop_w, :].permute(2, 0, 1).unsqueeze(0)
+            resized = F.interpolate(cropped, size=(h, w), mode="bilinear", align_corners=False)
+            return resized[0].permute(1, 2, 0)
+
+        if effect == "Dramatic Zoom-In":
+            max_scale = 1.0 + 1.2 * float(intensity)
+            frames = []
+            for i in range(b):
+                frac = i / max(1, b - 1) if b > 1 else 1.0
+                scale = 1.0 + (max_scale - 1.0) * (frac * frac)
+                frames.append(zoom_frame(x[i], scale))
+            return IO.NodeOutput(torch.stack(frames, dim=0).clamp(0.0, 1.0))
+
+        if effect == "Freeze-Frame B&W (Record Scratch)":
+            freeze_idx = min(b - 1, max(0, int(round(freeze_at_pct * (b - 1)))))
+            frozen = x[freeze_idx]
+            luma = (0.2126 * frozen[..., 0] + 0.7152 * frozen[..., 1] + 0.0722 * frozen[..., 2]).unsqueeze(-1)
+            bw = luma.expand(-1, -1, 3)
+            # High-contrast dramatic vignette on frozen B&W punchline
+            bw = ((bw - 0.5) * (1.0 + 0.45 * intensity) + 0.5).clamp(0.0, 1.0)
+            frames = []
+            tail_len = max(1, b - freeze_idx - 1)
+            for i in range(b):
+                if i < freeze_idx:
+                    frames.append(x[i])
+                else:
+                    prog = (i - freeze_idx) / tail_len
+                    scale = 1.0 + (0.35 * intensity) * prog
+                    frames.append(zoom_frame(bw, scale))
+            return IO.NodeOutput(torch.stack(frames, dim=0).clamp(0.0, 1.0))
+
+        if effect == "Deep-Fry (Crispy Meme)":
+            k = float(intensity)
+            luma = (0.2126 * x[..., 0] + 0.7152 * x[..., 1] + 0.0722 * x[..., 2]).unsqueeze(-1)
+            out = luma + (x - luma) * (1.0 + 2.8 * k)
+            out = (out - 0.5) * (1.0 + 1.6 * k) + 0.5
+            # Unsharp-mask crispiness
+            nchw = out.clamp(0.0, 1.0).permute(0, 3, 1, 2)
+            blur = F.avg_pool2d(F.pad(nchw, (2, 2, 2, 2), mode="reflect"), kernel_size=5, stride=1)
+            out = (nchw + (nchw - blur) * (2.5 * k)).permute(0, 2, 3, 1)
+            # Slight posterization + warm red/yellow push
+            levels = max(6.0, 32.0 - 22.0 * k)
+            out = torch.round(out.clamp(0.0, 1.0) * levels) / levels
+            warm = torch.tensor([1.0 + 0.18 * k, 1.0 + 0.06 * k, 1.0 - 0.14 * k], device=x.device)
+            gen = torch.Generator(device="cpu").manual_seed(int(seed))
+            noise = torch.randn((b, h, w, 3), generator=gen).to(x.device) * (0.06 * k)
+            return IO.NodeOutput((out * warm + noise).clamp(0.0, 1.0))
+
+        # VHS / Retro CRT Glitch
+        k = float(intensity)
+        shift = max(1, int(round(w * 0.012 * k)))
+        out = x.clone()
+        out[..., 0] = torch.roll(x[..., 0], shifts=shift, dims=2)
+        out[..., 2] = torch.roll(x[..., 2], shifts=-shift, dims=2)
+        # CRT horizontal scanlines
+        scan = torch.ones((1, h, 1, 1), device=x.device, dtype=torch.float32)
+        scan[:, 1::2, :, :] = 1.0 - 0.28 * k
+        out = out * scan
+        # Tracking noise + slight desat/green-magenta VHS tint
+        gen = torch.Generator(device="cpu").manual_seed(int(seed))
+        noise = torch.randn((b, h, w, 1), generator=gen).to(x.device) * (0.08 * k)
+        out = out + noise
+        # Occasional VHS horizontal jitter bar
+        for i in range(b):
+            bar_y = (int(seed) * 17 + i * 37) % max(1, h - 12)
+            bar_h = max(4, int(round(h * 0.025 * k)))
+            out[i, bar_y : min(h, bar_y + bar_h)] = torch.roll(
+                out[i, bar_y : min(h, bar_y + bar_h)], shifts=shift * 2, dims=1
+            )
+        return IO.NodeOutput(out.clamp(0.0, 1.0))
+
+
 class MLXVisionExtension(ComfyExtension):
     @override
     async def get_node_list(self) -> list[type[IO.ComfyNode]]:
-        return [MLXImageGenerate, MLXImageEdit, MLXSeedVR2Upscale, MLXColorGradeLUT]
+        return [
+            MLXImageGenerate,
+            MLXImageEdit,
+            MLXSeedVR2Upscale,
+            MLXColorGradeLUT,
+            MLXMemeCaption,
+            MLXBurnSubtitles,
+            MLXMemeFX,
+        ]
 
 
 async def comfy_entrypoint() -> MLXVisionExtension:

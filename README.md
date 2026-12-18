@@ -23,6 +23,15 @@ Unified Apple Silicon (Metal / MLX) visual studio node pack for ComfyUI — powe
 - Includes 6 built-in film look presets (`Commercial Clean Punch`, `Teal & Orange Cinema`, `Warm Golden Hour`, `Cool Luxury Tech`, `Kodak 2383 Warm Film`, `Matte Editorial Desat`) plus trilinear **Adobe `.cube` 3D LUT** support (place `.cube` files in `models/luts/`).
 - Full grading controls: exposure (EV), contrast, saturation, color temperature, tint, shadow lift, highlight gain, vignette, and deterministic midtone-weighted per-frame film grain.
 
+### 5. `Meme Caption & White Bar` (`MLXMemeCaption`)
+- Adds **White Header Bar** captions (Reels / TikTok / X style, even-height safe for H.264) or **Classic Impact (Top + Bottom)** outlined captions across images or full video batches.
+
+### 6. `Burn Timed Subtitles (SRT)` (`MLXBurnSubtitles`)
+- Burns time-synced `.srt` captions (directly wired from `MLXTranscribe.srt`) onto video frames in **Viral Bold Pop (Yellow)**, **Clean White Outline**, or **Boxed Caption Bar** styles.
+
+### 7. `Meme Video FX` (`MLXMemeFX`)
+- Comedic social/meme effects for images and videos: **Dramatic Zoom-In**, **Freeze-Frame B&W (Record Scratch)**, **Deep-Fry (Crispy Meme)**, and **VHS / Retro CRT Glitch**.
+
 ## Best-Practice Settings by Model
 
 | Model | Best For | Steps (`0` = auto) | Guidance (`0` = auto) | Quantize | Notes |
