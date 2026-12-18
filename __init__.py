@@ -1322,87 +1322,6 @@ class MLXMemeFX(IO.ComfyNode):
         return IO.NodeOutput(out.clamp(0.0, 1.0))
 
 
-class MLXComfyTatamiPBR(IO.ComfyNode):
-    @classmethod
-    def define_schema(cls):
-        return IO.Schema(
-            node_id="MLXComfyTatamiPBR",
-            display_name="MLX Comfy Tatami PBR (5 Maps)",
-            category="image/mlx",
-            description="Native Apple Silicon MLX port of Comfy-Org/Comfy-Tatami: generates BaseColor, Normal, Height, Roughness, and Ambient Occlusion PBR maps in 8-bit/4-bit MLX with zero-reload LoRA switching.",
-            inputs=[
-                IO.Image.Input("image", tooltip="Surface photo or flat top-down texture image."),
-                IO.Combo.Input(
-                    "quantize",
-                    options=list(_QUANT_OPTIONS.keys()),
-                    default="8-bit (recommended)",
-                    tooltip="8-bit MLX (~21 GB RAM, near-lossless) or 4-bit MLX (~11 GB RAM for 32 GB Macs).",
-                ),
-                IO.Boolean.Input("generate_basecolor", default=True),
-                IO.Boolean.Input("generate_normal", default=True),
-                IO.Boolean.Input("generate_height", default=True),
-                IO.Boolean.Input("generate_roughness", default=True),
-                IO.Boolean.Input("generate_ao", default=True),
-                IO.Boolean.Input(
-                    "unload_after",
-                    default=True,
-                    tooltip="Unload MLX transformer and clear Metal cache after generating PBR maps.",
-                ),
-            ],
-            outputs=[
-                IO.Image.Output(display_name="basecolor"),
-                IO.Image.Output(display_name="normal"),
-                IO.Image.Output(display_name="height"),
-                IO.Image.Output(display_name="roughness"),
-                IO.Image.Output(display_name="ao"),
-            ],
-        )
-
-    @classmethod
-    def execute(
-        cls,
-        image: torch.Tensor,
-        quantize: str,
-        generate_basecolor: bool,
-        generate_normal: bool,
-        generate_height: bool,
-        generate_roughness: bool,
-        generate_ao: bool,
-        unload_after: bool,
-    ) -> IO.NodeOutput:
-        from .tatami_mlx import run_tatami_pbr_mlx
-
-        enabled = [
-            name
-            for name, flag in (
-                ("basecolor", generate_basecolor),
-                ("normal", generate_normal),
-                ("height", generate_height),
-                ("roughness", generate_roughness),
-                ("ao", generate_ao),
-            )
-            if flag
-        ]
-        if not enabled:
-            raise ValueError("Enable at least one PBR map on MLXComfyTatamiPBR.")
-
-        q_bits = _QUANT_OPTIONS[quantize]
-        maps = run_tatami_pbr_mlx(
-            image=image,
-            q_bits=q_bits,
-            enabled_maps=enabled,
-            cache=_MODEL_CACHE,
-            unload_after=unload_after,
-        )
-        return IO.NodeOutput(
-            maps["basecolor"],
-            maps["normal"],
-            maps["height"],
-            maps["roughness"],
-            maps["ao"],
-        )
-
-
 class MLXVisionExtension(ComfyExtension):
     @override
     async def get_node_list(self) -> list[type[IO.ComfyNode]]:
@@ -1411,7 +1330,6 @@ class MLXVisionExtension(ComfyExtension):
             MLXImageEdit,
             MLXSeedVR2Upscale,
             MLXColorGradeLUT,
-            MLXComfyTatamiPBR,
             MLXMemeCaption,
             MLXBurnSubtitles,
             MLXMemeFX,
