@@ -38,6 +38,18 @@ Unified Apple Silicon (Metal / MLX) visual studio node pack for ComfyUI — powe
 ### 9. `Game UI / Inventory Icon Packer (RGBA)` (`MLXGameIconPacker`)
 - Auto-keys, trims, centers, adds optional crisp dark UI outlines & drop shadows, and exports power-of-two (`64/128/256/512px`) transparent RGBA game icons.
 
+### 10. `MLX Vision-Language Prompt & Caption (Qwen3-VL)` (`MLXVLMAnalyze`)
+- Runs local Apple Silicon **Qwen3-VL / Qwen2.5-VL** (`mlx-vlm`) on any image or sampled video frames to auto-write LTX-2.3 motion prompts, MOSS/Foley sound prompts, Qwen-Image edit prompts, game asset JSON metadata, or LoRA training captions — zero external APIs.
+
+### 11. `Image to Scalable Vector SVG (vtracer)` (`MLXImageToSVG`)
+- Converts generated logos, badges, icons, and silhouettes into crisp scalable **`.svg`** vector files locally via `vtracer`.
+
+### 12. `2D Auto-Tile / Wang & 47-Tile Blob Tileset Builder` (`MLXAutoTileBuilder`)
+- Generates complete **47-Tile Blob (8×6)** or **16-Tile Cardinal Wang (4×4)** 2D auto-tilesets with bitmask `.json` lookup tables for Godot `TileMapLayer`, Unity `RuleTile`, and Tiled.
+
+### 13. `Multi-Shot Commercial & Trailer Video Assembler` (`MLXMultiShotAssembler`)
+- Stitches 1–6 video clips or storyboard stills into one aspect-matched timeline with **Hard Cut**, **Crossfade**, **Dip to Black/White**, or **Wipe Left** transitions + intro/outro fades.
+
 > Looking for **MLX Comfy Tatami PBR (5 Maps)** and 3D worldbuilding tools? That node moved into [`ProjectAtlantis-dev/comfyui-atlantis-worldbuilding`](https://github.com/ProjectAtlantis-dev/comfyui-atlantis-worldbuilding) with the exact same `MLXComfyTatamiPBR` node ID (zero workflow breakage) plus seamless tiling, ORM packing, 360° HDRI skyboxes, and 3D terrain export.
 
 ## Best-Practice Settings by Model
@@ -62,3 +74,5 @@ Example workflows are included in `example_workflows/`.
 ## Credits
 
 - [`filipstrand/mflux`](https://github.com/filipstrand/mflux) — MLX image generation, editing, and upscaling backend
+- [`Blaizzy/mlx-vlm`](https://github.com/Blaizzy/mlx-vlm) — Apple Silicon MLX vision-language inference backend
+- [`visioncortex/vtracer`](https://github.com/visioncortex/vtracer) — Local raster-to-vector `.svg` tracing engine

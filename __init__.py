@@ -19,6 +19,15 @@ from comfy_api.latest import ComfyExtension, IO
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from typing_extensions import override
 
+from .studio_tools import (
+    VLM_MODELS,
+    VLM_PRESETS,
+    assemble_multishot_sequence,
+    build_auto_tileset,
+    convert_image_to_svg,
+    run_vlm_analyze_mlx,
+)
+
 _T2I_MODELS = {
     "Qwen-Image 2.1 Turbo (MLX, 8 steps)": ("qwen21", "qwen_image_21_turbo", 8, 1.0, 32),
     "Z-Image Turbo (MLX, 9 steps)": ("z_image", "z_image_turbo", 9, 0.0, 16),
@@ -1620,6 +1629,260 @@ class MLXGameIconPacker(IO.ComfyNode):
         )
 
 
+class MLXVLMAnalyze(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXVLMAnalyze",
+            display_name="MLX Vision-Language Prompt & Caption (Qwen3-VL)",
+            category="image/mlx",
+            description=(
+                "Local Apple Silicon MLX vision-language model (Qwen3-VL / Qwen2.5-VL via mlx-vlm): inspects any "
+                "image or video batch and writes LTX-2.3 video prompts, MOSS/Foley SFX prompts, Qwen-Image edit "
+                "descriptions, game asset JSON metadata, or LoRA training captions — zero external APIs."
+            ),
+            inputs=[
+                IO.Image.Input("images", tooltip="Single image or video frame batch to analyze."),
+                IO.Combo.Input(
+                    "model",
+                    options=list(VLM_MODELS.keys()),
+                    default=list(VLM_MODELS.keys())[0],
+                ),
+                IO.Combo.Input(
+                    "preset",
+                    options=list(VLM_PRESETS.keys()),
+                    default=list(VLM_PRESETS.keys())[0],
+                ),
+                IO.String.Input(
+                    "custom_prompt",
+                    default="",
+                    multiline=True,
+                    tooltip="Used as full prompt when preset='Custom Prompt', or appended as extra guidance otherwise.",
+                ),
+                IO.Int.Input("max_tokens", default=256, min=16, max=2048, step=16),
+                IO.Float.Input("temperature", default=0.3, min=0.0, max=1.5, step=0.05),
+                IO.Int.Input("max_frames", default=4, min=1, max=8, step=1, tooltip="Max keyframes sampled when given a video batch."),
+                IO.Boolean.Input("unload_after", default=True),
+                IO.String.Input("custom_model", default="", optional=True, tooltip="Optional mlx-community HF repo or local path override."),
+            ],
+            outputs=[
+                IO.String.Output(display_name="text"),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        images: torch.Tensor,
+        model: str,
+        preset: str,
+        custom_prompt: str,
+        max_tokens: int,
+        temperature: float,
+        max_frames: int,
+        unload_after: bool,
+        custom_model: str = "",
+    ) -> IO.NodeOutput:
+        text = run_vlm_analyze_mlx(
+            images=images,
+            model_choice=model,
+            preset=preset,
+            custom_prompt=custom_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            max_frames=max_frames,
+            custom_model=custom_model,
+            cache=_MODEL_CACHE,
+            unload_after=unload_after,
+        )
+        return IO.NodeOutput(text)
+
+
+class MLXImageToSVG(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXImageToSVG",
+            display_name="Image to Scalable Vector SVG (vtracer)",
+            category="image/mlx",
+            description=(
+                "Converts logos, badges, icons, silhouettes, and illustrations into crisp scalable vector .svg "
+                "files locally via vtracer (zero external APIs)."
+            ),
+            inputs=[
+                IO.Image.Input("image"),
+                IO.Combo.Input("color_mode", options=["Color", "Binary / Silhouette"], default="Color"),
+                IO.Combo.Input(
+                    "preset",
+                    options=["Logo / Crisp Vector", "Simple Flat Icon", "Detailed Illustration"],
+                    default="Logo / Crisp Vector",
+                ),
+                IO.Int.Input("filter_speckle", default=4, min=0, max=64, step=1),
+                IO.Int.Input("color_precision", default=6, min=1, max=8, step=1),
+                IO.Int.Input("max_colors", default=0, min=0, max=64, step=1, tooltip="0 = auto unlimited colors."),
+                IO.Boolean.Input("save_svg", default=True),
+                IO.String.Input("filename_prefix", default="game_2d/svg/logo"),
+            ],
+            outputs=[
+                IO.String.Output(display_name="svg_code"),
+                IO.String.Output(display_name="svg_path"),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        image: torch.Tensor,
+        color_mode: str,
+        preset: str,
+        filter_speckle: int,
+        color_precision: int,
+        max_colors: int,
+        save_svg: bool,
+        filename_prefix: str,
+    ) -> IO.NodeOutput:
+        svg_code, svg_path = convert_image_to_svg(
+            image=image,
+            color_mode=color_mode,
+            preset=preset,
+            filter_speckle=filter_speckle,
+            color_precision=color_precision,
+            max_colors=max_colors,
+            save_svg=save_svg,
+            filename_prefix=filename_prefix,
+        )
+        return IO.NodeOutput(svg_code, svg_path)
+
+
+class MLXAutoTileBuilder(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXAutoTileBuilder",
+            display_name="2D Auto-Tile / Wang & 47-Tile Blob Tileset Builder",
+            category="image/mlx",
+            description=(
+                "Builds a complete 16-tile (4x4) or 47-tile Blob bitmask (8x6) 2D auto-tileset PNG + JSON lookup "
+                "from any seamless fill texture (and optional border texture) for Godot TileMapLayer / Unity RuleTile."
+            ),
+            inputs=[
+                IO.Image.Input("fill_texture", tooltip="Seamless inner terrain/floor texture (e.g. grass, stone, water)."),
+                IO.Combo.Input("tile_size", options=["64", "128", "256"], default="128"),
+                IO.Combo.Input(
+                    "layout",
+                    options=[
+                        "47-Tile Blob Bitmask (8x6 — Godot/Unity)",
+                        "16-Tile Cardinal Wang (4x4)",
+                    ],
+                    default="47-Tile Blob Bitmask (8x6 — Godot/Unity)",
+                ),
+                IO.Float.Input("border_thickness", default=0.18, min=0.05, max=0.40, step=0.01),
+                IO.Float.Input("edge_softness", default=0.25, min=0.05, max=1.0, step=0.05),
+                IO.Boolean.Input("save_tileset_and_json", default=True),
+                IO.String.Input("filename_prefix", default="game_2d/tilesets/terrain"),
+                IO.Image.Input("border_texture", optional=True, tooltip="Optional outer terrain/dirt/wall texture (omit for transparent RGBA edges)."),
+            ],
+            outputs=[
+                IO.Image.Output(display_name="tileset_rgb"),
+                IO.Mask.Output(display_name="tileset_alpha"),
+                IO.String.Output(display_name="bitmask_json"),
+                IO.String.Output(display_name="saved_paths"),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        fill_texture: torch.Tensor,
+        tile_size: str,
+        layout: str,
+        border_thickness: float,
+        edge_softness: float,
+        save_tileset_and_json: bool,
+        filename_prefix: str,
+        border_texture: torch.Tensor | None = None,
+    ) -> IO.NodeOutput:
+        rgb, alpha, meta_j, paths = build_auto_tileset(
+            fill_texture=fill_texture,
+            border_texture=border_texture,
+            tile_size=int(tile_size),
+            layout=layout,
+            border_thickness=border_thickness,
+            edge_softness=edge_softness,
+            save_tileset_and_json=save_tileset_and_json,
+            filename_prefix=filename_prefix,
+        )
+        return IO.NodeOutput(rgb, alpha, meta_j, paths)
+
+
+class MLXMultiShotAssembler(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="MLXMultiShotAssembler",
+            display_name="Multi-Shot Commercial & Trailer Video Assembler",
+            category="image/mlx",
+            description=(
+                "Assembles 1–6 video clips or still storyboard shots into one aspect-matched sequence with "
+                "Hard Cut, Crossfade, Dip to Black/White, or Wipe transitions + intro/outro fades — wire into "
+                "MLXColorGradeLUT -> MLXBurnSubtitles -> CreateVideo -> SaveVideo."
+            ),
+            inputs=[
+                IO.Image.Input("shot_1"),
+                IO.Combo.Input(
+                    "transition",
+                    options=["Crossfade", "Hard Cut", "Dip to Black", "Dip to White", "Wipe Left"],
+                    default="Crossfade",
+                ),
+                IO.Int.Input("transition_frames", default=12, min=0, max=48, step=1),
+                IO.Int.Input("target_width", default=0, min=0, max=4096, step=2, tooltip="0 = auto match shot_1 width."),
+                IO.Int.Input("target_height", default=0, min=0, max=4096, step=2, tooltip="0 = auto match shot_1 height."),
+                IO.Int.Input("still_hold_frames", default=48, min=1, max=240, step=1, tooltip="Frames to hold if a shot input is a single still image."),
+                IO.Int.Input("fade_in_frames", default=8, min=0, max=60, step=1),
+                IO.Int.Input("fade_out_frames", default=12, min=0, max=60, step=1),
+                IO.Image.Input("shot_2", optional=True),
+                IO.Image.Input("shot_3", optional=True),
+                IO.Image.Input("shot_4", optional=True),
+                IO.Image.Input("shot_5", optional=True),
+                IO.Image.Input("shot_6", optional=True),
+            ],
+            outputs=[
+                IO.Image.Output(display_name="assembled_frames"),
+                IO.Int.Output(display_name="total_frames"),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        shot_1: torch.Tensor,
+        transition: str,
+        transition_frames: int,
+        target_width: int,
+        target_height: int,
+        still_hold_frames: int,
+        fade_in_frames: int,
+        fade_out_frames: int,
+        shot_2: torch.Tensor | None = None,
+        shot_3: torch.Tensor | None = None,
+        shot_4: torch.Tensor | None = None,
+        shot_5: torch.Tensor | None = None,
+        shot_6: torch.Tensor | None = None,
+    ) -> IO.NodeOutput:
+        shots = [s for s in (shot_1, shot_2, shot_3, shot_4, shot_5, shot_6) if s is not None]
+        frames, count = assemble_multishot_sequence(
+            shots=shots,
+            transition=transition,
+            transition_frames=transition_frames,
+            target_width=target_width,
+            target_height=target_height,
+            still_hold_frames=still_hold_frames,
+            fade_in_frames=fade_in_frames,
+            fade_out_frames=fade_out_frames,
+        )
+        return IO.NodeOutput(frames, count)
+
+
 class MLXVisionExtension(ComfyExtension):
     @override
     async def get_node_list(self) -> list[type[IO.ComfyNode]]:
@@ -1633,6 +1896,10 @@ class MLXVisionExtension(ComfyExtension):
             MLXMemeFX,
             MLXSpriteSheetAndFlipbook,
             MLXGameIconPacker,
+            MLXVLMAnalyze,
+            MLXImageToSVG,
+            MLXAutoTileBuilder,
+            MLXMultiShotAssembler,
         ]
 
 
