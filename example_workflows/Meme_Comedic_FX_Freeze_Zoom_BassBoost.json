@@ -24,7 +24,7 @@
         "Node name for S&R": "MarkdownNote"
       },
       "widgets_values": [
-        "## Comedic Meme FX (Video + Audio)\n\n- **Video FX (`MLXMemeFX`)**: `Dramatic Zoom-In`, `Freeze-Frame B&W (Record Scratch)`, `Deep-Fry (Crispy Meme)`, or `VHS / Retro CRT Glitch`.\n- **Audio FX (`MLXAudioFX`)**: `Bass Boost (Heavy)`, `Meme Deep-Fry (Safe Limited)`, `Dramatic Slowed + Reverb`, `Chipmunk / Helium`, `Demon / Deep Voice`, or `Phone / Radio Lo-Fi`."
+        "## Meme Comedic FX (Freeze/Zoom + Bass Boost)\n\n- **Prerequisites:** Also install sibling pack **`ProjectAtlantis-dev/comfyui-mlx-audio`** (`MLXAudioFX`).\n- **Hardware:** Apple Silicon (M1\u2013M5), **Min Unified RAM: 8 GB**.\n- **License:** MIT (original Project Atlantis `MLXMemeFX` & `MLXAudioFX`) \u2014 Commercial-Safe."
       ],
       "title": "Guide: Comedic Meme FX"
     },

@@ -24,7 +24,7 @@
         "Node name for S&R": "MarkdownNote"
       },
       "widgets_values": [
-        "## Viral Burned-In Captions (Whisper MLX \u2192 Timed SRT Burn-In)\n\n1. Load any talking meme / Reels / TikTok clip in **LoadVideo**.\n2. **MLX Whisper Transcribe** generates word-wrapped `.srt` captions (`24` chars/line for punchy vertical hooks).\n3. **Burn Timed Subtitles (SRT)** stamps synced bold yellow/white captions onto every frame and re-muxes original audio."
+        "## Viral Burned-In Subtitles (Whisper SRT -> Video)\n\n- **Prerequisites:** Also install sibling pack **`ProjectAtlantis-dev/comfyui-mlx-audio`** (`MLXTranscribe`).\n- **Hardware:** Apple Silicon (M1\u2013M5), **Min Unified RAM: 16 GB**.\n- **License:** MIT (Whisper Large v3 Turbo + original Project Atlantis `MLXBurnSubtitles`) \u2014 Commercial-Safe."
       ],
       "title": "Guide: Viral Burned-In Captions"
     },

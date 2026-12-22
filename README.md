@@ -35,19 +35,19 @@ Runs on any **Apple Silicon Mac (M1–M5)** with macOS Metal:
 
 ## Included Workflows (`example_workflows/`)
 
-| Workflow | Pipeline | Min Unified RAM | Model License / Commercial Use |
-| --- | --- | --- | --- |
-| `MLX_Image_Generate.json` | Text → `MLXImageGenerate` (Qwen-Image 2.1 / Z-Image / FLUX.2 Klein) | **16 GB** (`4-bit` / Klein 4B) / **32 GB** (`8-bit` Qwen) | Apache-2.0 (Qwen / Z-Image / FLUX.2 Klein 4B); check BFL license for Klein 9B/FLUX.3 |
-| `MLX_Image_Edit.json` | Image(s) + instruction → `MLXImageEdit` (RGBA cutout / multi-ref edit) | **24 GB** (`4-bit`) / **32 GB** (`8-bit`) | Apache-2.0 (Qwen-Image 2.1 Edit) |
-| `MLX_Upscale_SeedVR2_Image.json` | Image → `MLXSeedVR2Upscale` (SeedVR2 3B/7B 1-step restoration) | **16 GB** (3B) / **32 GB** (7B) | Apache-2.0 (SeedVR2) |
-| `MLX_VLM_AutoPrompt_Image_and_Video.json` | Image/video → `MLXVLMAnalyze` (`Qwen3-VL-8B-Instruct-4bit`) → prompt / JSON | **16 GB** (`4-bit`) / **24 GB** (`8-bit`) | Apache-2.0 (Qwen3-VL) |
-| `MLX_ColorGrade_LUT.json` | Image/video → `MLXColorGradeLUT` (film looks, `.cube` 3D LUT, grain) | **8 GB** | MIT (Original Project Atlantis code) |
-| `Game_2D_Vector_SVG_and_AutoTileset.json` | Logo/tile → `MLXImageToSVG` (`.svg`) + `MLXAutoTileBuilder` (47-tile Blob) | **8 GB** | MIT (`vtracer` + original code) |
-| `Game_2D_VFX_Flipbook_SpriteSheet_and_Icons.json` | Frames/icons → `MLXSpriteSheetAndFlipbook` + `MLXGameIconPacker` | **8 GB** | MIT (Original Project Atlantis code) |
-| `Commercial_MultiShot_Trailer_Assembly.json` | 1–6 clips/stills → `MLXMultiShotAssembler` + `MLXColorGradeLUT` → `.mp4` | **16 GB** | MIT (Original Project Atlantis code) |
-| `Meme_WhiteBar_and_Impact_Caption.json` | Image/video → `MLXMemeCaption` (white bar / classic Impact) | **8 GB** | MIT (Original Project Atlantis code) |
-| `Meme_Viral_BurnedIn_Captions.json` | Video → `MLXTranscribe` (`.srt`) → `MLXBurnSubtitles` → `.mp4` | **16 GB** | MIT (Whisper + original code) |
-| `Meme_Comedic_FX_Freeze_Zoom_BassBoost.json` | Video → `MLXMemeFX` + `MLXAudioFX` → `.mp4` | **8 GB** | MIT (Original Project Atlantis code) |
+| Workflow | Pipeline | Prerequisite Packs / Deps | Min Unified RAM | Model License / Commercial Use |
+| --- | --- | --- | --- | --- |
+| `MLX_Image_Generate.json` | Text → `MLXImageGenerate` (Qwen-Image 2.1 / Z-Image / FLUX.2 Klein) | None (this pack + ComfyUI built-ins) | **16 GB** (`4-bit` / Klein 4B) / **32 GB** (`8-bit` Qwen) | Apache-2.0 (Qwen / Z-Image / FLUX.2 Klein 4B); check BFL license for Klein 9B/FLUX.3 |
+| `MLX_Image_Edit.json` | Image(s) + instruction → `MLXImageEdit` (RGBA cutout / multi-ref edit) | None (this pack + ComfyUI built-ins) | **24 GB** (`4-bit`) / **32 GB** (`8-bit`) | Apache-2.0 (Qwen-Image 2.1 Edit) |
+| `MLX_Upscale_SeedVR2_Image.json` | Image → `MLXSeedVR2Upscale` (SeedVR2 3B/7B 1-step restoration) | None (this pack + ComfyUI built-ins) | **16 GB** (3B) / **32 GB** (7B) | Apache-2.0 (SeedVR2) |
+| `MLX_VLM_AutoPrompt_Image_and_Video.json` | Image/video → `MLXVLMAnalyze` (`Qwen3-VL-8B-Instruct-4bit`) → prompt / JSON | None (this pack + `mlx-vlm`) | **16 GB** (`4-bit`) / **24 GB** (`8-bit`) | Apache-2.0 (Qwen3-VL) |
+| `MLX_ColorGrade_LUT.json` | Image/video → `MLXColorGradeLUT` (film looks, `.cube` 3D LUT, grain) | None (this pack + ComfyUI built-ins) | **8 GB** | MIT (Original Project Atlantis code) |
+| `Game_2D_Vector_SVG_and_AutoTileset.json` | Logo/tile → `MLXImageToSVG` (`.svg`) + `MLXAutoTileBuilder` (47-tile Blob) | None (this pack + `vtracer`) | **8 GB** | MIT (`vtracer` + original code) |
+| `Game_2D_VFX_Flipbook_SpriteSheet_and_Icons.json` | Frames/icons → `MLXSpriteSheetAndFlipbook` + `MLXGameIconPacker` | None (this pack + ComfyUI built-ins) | **8 GB** | MIT (Original Project Atlantis code) |
+| `Commercial_MultiShot_Trailer_Assembly.json` | 1–6 clips/stills → `MLXMultiShotAssembler` + `MLXColorGradeLUT` → `.mp4` | None (this pack + ComfyUI built-ins) | **16 GB** | MIT (Original Project Atlantis code) |
+| `Meme_WhiteBar_and_Impact_Caption.json` | Image/video → `MLXMemeCaption` (white bar / classic Impact) | None (this pack + ComfyUI built-ins) | **8 GB** | MIT (Original Project Atlantis code) |
+| `Meme_Viral_BurnedIn_Captions.json` | Video → `MLXTranscribe` (`.srt`) → `MLXBurnSubtitles` → `.mp4` | [`comfyui-mlx-audio`](https://github.com/ProjectAtlantis-dev/comfyui-mlx-audio) (`MLXTranscribe`) | **16 GB** | MIT (Whisper + original code) |
+| `Meme_Comedic_FX_Freeze_Zoom_BassBoost.json` | Video → `MLXMemeFX` + `MLXAudioFX` → `.mp4` | [`comfyui-mlx-audio`](https://github.com/ProjectAtlantis-dev/comfyui-mlx-audio) (`MLXAudioFX`) | **8 GB** | MIT (Original Project Atlantis code) |
 
 ## Best-Practice Settings by Model
 
