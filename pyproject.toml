@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-mlx-vision"
 description = "Native Apple Silicon MLX visual studio for ComfyUI: text-to-image, multi-reference editing/relighting/RGBA (Qwen-Image 2.1 Turbo, Z-Image Turbo, FLUX.2/3 Klein), 1-step SeedVR2 upscaling, local MLX Qwen3-VL vision-language auto-prompting, 3D LUT color grading, meme captions/SRT/FX, game sprite sheets, VFX flipbooks, RGBA icons, vector .svg conversion, 47-tile 2D auto-tilesets, and multi-shot trailer assembly."
-version = "0.7.0"
+version = "0.7.1"
 license = { file = "LICENSE" }
 dependencies = ["mflux>=0.24.0", "mlx-vlm>=0.8.0", "piexif", "vtracer>=1.0.0"]
 

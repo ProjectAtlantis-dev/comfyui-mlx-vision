@@ -1,7 +1,7 @@
 {
   "id": "atlantis-game-2d-svg-autotile",
   "revision": 0,
-  "last_node_id": 6,
+  "last_node_id": 7,
   "last_link_id": 4,
   "nodes": [
     {
@@ -262,6 +262,27 @@
       },
       "widgets_values": [
         "game_2d/tileset_preview"
+      ]
+    },
+    {
+      "id": 7,
+      "type": "MarkdownNote",
+      "pos": [
+        40.0,
+        1080.0
+      ],
+      "size": [
+        640,
+        210
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "## 2D Vector SVG Logo + 47-Tile Blob Auto-Tileset\n\n- **Min Unified RAM:** **8 GB** (runs on any Mac, zero heavy AI model required).\n- **License:** MIT (`visioncortex/vtracer` + original Project Atlantis `MLXAutoTileBuilder`) \u2014 Commercial-Safe."
       ]
     }
   ],

@@ -1,7 +1,7 @@
 {
   "id": "atlantis-commercial-multishot-trailer",
   "revision": 0,
-  "last_node_id": 10,
+  "last_node_id": 11,
   "last_link_id": 10,
   "nodes": [
     {
@@ -377,6 +377,27 @@
         "video/commercial_trailer_final",
         "mp4",
         "h264"
+      ]
+    },
+    {
+      "id": 11,
+      "type": "MarkdownNote",
+      "pos": [
+        40.0,
+        810.0
+      ],
+      "size": [
+        640,
+        210
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "## Multi-Shot Commercial & Trailer Assembler\n\n- **Min Unified RAM:** **16 GB** (runs on any Apple Silicon Mac).\n- **License:** MIT (original Project Atlantis `MLXMultiShotAssembler` & `MLXColorGradeLUT`) \u2014 Commercial-Safe."
       ]
     }
   ],
